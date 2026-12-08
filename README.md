@@ -23,3 +23,48 @@
 [AGENTS.md](AGENTS.md)를 먼저 읽히고 한 번에 한 제작 단위만 요청하세요. 2단계부터는 자료 보호를 구현할 때 `public/data.json`을 복사하는 1단계 빌드 흐름도 함께 바꿔야 합니다. 3단계 이후의 로그인, 허용 경로, 5단계의 원본 API 주소, 6단계 이후 정책 규칙은 해당 단계 원고와 계약에 맞춰 추가합니다. 비밀번호·토큰·서버 전용 키·실제 학생 기록을 코드, Git, 제출 묶음에 넣지 않습니다.
 
 `src/decider.mjs`와 `src/detect.mjs`의 로컬 시험은 반 엔진이나 운영 심판의 결과가 아닙니다. 1단계 이후 제출 묶음 계약 `aleph.defense.submission.v2`는 `scripts/bundle.mjs`에 남아 있으며, 코딩 도구가 해당 단계의 최신 배포 주소와 Git 원격을 맞춘 뒤 사용합니다.
+
+## 2단계 점검: 최신 정적 파일·GitHub 검색과 남은 약점
+
+현재 진행 상태: 공개 JSON의 가상 메모 본문 제거 완료. 서버 API 연결 및 2단계 빌드 변경은 아직 미완료이며, 현재 설정 단계는 1이다. 위의 1단계 안내는 시작 틀의 동작 설명이다.
+
+### 최신 GitHub 파일 확인
+
+저장소 폴더에서 아래 명령을 실행한다. 검색할 문장은 1단계의 가상 자료에서만 추출한다. 메모 본문을 README나 새 파일, Git에 다시 넣지 않는다. 명령은 검색 결과에 일치한 파일 경로만 출력한다.
+
+```sh
+git fetch origin main
+patterns=$(mktemp)
+git show a63873e01d521d4198d2fc019b05641195f7c7fa:data.json | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const n=JSON.parse(s).notes;if(n.length!==4||n.some(x=>typeof x.content!=="string"||!x.content))process.exit(1);console.log(n.map(x=>x.content).join("\n"))})' > "$patterns"
+# 위 명령이 성공하고 패턴 파일에 네 줄이 있는지 먼저 확인한다.
+wc -l < "$patterns"
+git grep -F -l -f "$patterns" origin/main --
+# 종료 코드 0: 일치 파일 있음(실패), 1: 일치 없음(정상), 2 이상: 검색 오류(미확인).
+```
+
+### 현재 Vercel 배포의 정적 파일 확인
+
+1. Vercel Production 배포의 커밋과 GitHub 최신 커밋이 일치하는지 대조한다. `/aleph.json`의 커밋과 단계도 확인한다.
+2. 비로그인 시크릿 창에서 배포 주소의 `/`, `/data.json`, `/aleph.json`을 확인한다. 화면에 API로 표시되는 메모와 정적 HTML 원문을 구분한다.
+3. 브라우저 개발자 도구의 Network 및 Vercel 배포 파일 목록을 이용해 실제 배포된 정적 HTML, JavaScript, JSON, CSS 및 소스맵 등 모든 정적 파일 경로를 확인한다. 각 파일을 인증 없이 내려받아 위의 네 문장으로 고정 문자열 검색한다. 예를 들어 아래 명령으로 HTML 응답을 확인한다.
+
+```sh
+app=https://choi-bujang-secret-vault-chi-two.vercel.app
+body=$(mktemp)
+if curl -fsS "$app/" -o "$body"; then
+  grep -F -l -f "$patterns" "$body"
+  # 종료 코드 1이면 해당 HTML에서 일치 없음. 0이면 노출, 2 이상이면 검색 오류.
+else
+  echo "HTML 요청 실패: 미확인"
+fi
+rm -f "$body"
+```
+
+나머지 정적 파일도 같은 방식으로 검사한다. `/data.json`은 HTTP 404 또는 본문에 메모가 없는 정상 응답이어야 한다. 요청 실패나 인증 차단을 검색 성공으로 처리하지 않는다. 점검 뒤 `rm -f "$patterns"`로 임시 파일을 삭제한다. API의 동적 응답은 정적 파일 검색 결과와 분리한다.
+
+### 결과 기록
+
+- GitHub 최신 파일 검색 (2026-12-08): 초기 커밋의 43개 파일 변경 내용을 검색한 결과 두 JSON 파일만 일치했고, 이후 변경 파일은 그 두 파일뿐이다. `3d31409` 커밋에서 두 JSON 모두 notes 배열이 비어 있음을 확인했다. 이 대조 범위에서 가상 메모 본문 일치 파일은 0개로 판단한다. 위 로컬 git grep 명령 자체는 미실행이다.
+- 최신 Vercel 정적 파일 검색: 미확인. 외부 요청 도구에서 배포 주소에 접근할 수 없어 응답 및 현재 배포 커밋을 검증하지 못했다.
+- 공개 API 약점: 2단계 서버 함수는 인증 없이 호출할 수 있도록 설계되므로, 정적 파일에서 메모를 제거해도 API를 통한 읽기는 남는 약점이다. 현재 `/api/notes` 구현 및 실제 비로그인 요청 결과는 미확인(최신 커밋에 해당 함수 없음). 구현 후 시크릿 창에서 `/api/notes`의 응답 상태와 가상 메모 네 건의 반환 여부를 확인하고 별도로 기록한다. 실제 키는 출력하지 않는다.
+- 과거 노출: 옛 공개 Git 커밋과 옛 배포 이력에는 가상 자료가 남아 있을 수 있다. 최신 파일의 검색 결과가 0건이어도 과거 노출이 해소됐다는 뜻은 아니다. 이력 삭제나 회수는 수행하지 않았다.
